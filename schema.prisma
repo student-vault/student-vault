@@ -1,0 +1,136 @@
+// StudentVault Prisma schema
+// Run `npx prisma migrate dev --name init` after configuring DATABASE_URL
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  STAFF
+}
+
+enum ActivityAction {
+  LOGIN
+  LOGOUT
+  LOGIN_FAILED
+  CREATE_STUDENT
+  UPDATE_STUDENT
+  DELETE_STUDENT
+  VIEW_STUDENT_CREDENTIAL
+  EXPORT_STUDENTS
+  BULK_DELETE_STUDENTS
+  CREATE_USER
+  UPDATE_USER
+  DELETE_USER
+  UPDATE_SETTINGS
+  CREATE_BACKUP
+  RESTORE_BACKUP
+}
+
+model User {
+  id            String    @id @default(uuid())
+  username      String    @unique
+  passwordHash  String
+  fullName      String
+  role          Role      @default(STAFF)
+  canDelete     Boolean   @default(false) // staff-level delete permission override
+  isActive      Boolean   @default(true)
+  lastLoginAt   DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  createdStudents   Student[]      @relation("StudentCreatedBy")
+  updatedStudents   Student[]      @relation("StudentUpdatedBy")
+  activityLogs      ActivityLog[]
+  refreshTokens     RefreshToken[]
+
+  @@index([username])
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid())
+  tokenHash String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+model Student {
+  id        String   @id @default(uuid())
+  firstName String
+  surname   String
+  email     String   @unique
+  phone     String?
+  dob       DateTime?
+  address   String?
+  notes     String?
+
+  // Encrypted at rest (AES-256-GCM). Never stored or returned as plain text
+  // except to authorized roles via an explicit decrypt action that is audit-logged.
+  credentialCiphertext String?
+  credentialIv         String?
+  credentialAuthTag    String?
+
+  favoritedBy String[] @default([]) // userIds who favorited this student
+
+  createdById String?
+  createdBy   User?    @relation("StudentCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedById String?
+  updatedBy   User?    @relation("StudentUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([surname, firstName])
+  @@index([email])
+  @@index([createdAt])
+  @@index([updatedAt])
+}
+
+model ActivityLog {
+  id         String         @id @default(uuid())
+  action     ActivityAction
+  userId     String?
+  user       User?          @relation(fields: [userId], references: [id], onDelete: SetNull)
+  targetType String?        // e.g. "Student", "User"
+  targetId   String?
+  details    String?
+  ipAddress  String?
+  userAgent  String?
+  createdAt  DateTime       @default(now())
+
+  @@index([userId])
+  @@index([action])
+  @@index([createdAt])
+}
+
+model Setting {
+  id                  String   @id @default("singleton")
+  companyName         String   @default("StudentVault")
+  logoUrl             String?
+  accentColor         String   @default("#1E3A8A")
+  sessionTimeoutMins  Int      @default(30)
+  dailyBackupEnabled  Boolean  @default(true)
+  dailyBackupHourUtc  Int      @default(2)
+  updatedAt           DateTime @updatedAt
+}
+
+model Backup {
+  id          String   @id @default(uuid())
+  fileName    String
+  filePath    String
+  sizeBytes   Int
+  createdById String?
+  isAutomatic Boolean  @default(false)
+  createdAt   DateTime @default(now())
+}
